@@ -5,80 +5,75 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>58mm Yorliq</title>
   <style>
-    @page {
-      size: 58mm auto;
-      margin: 0;
-    }
-
-    * {
+    .label-container,
+    .label-container * {
       box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: Arial, Helvetica Neue, sans-serif;
-    }
-
-    body {
-      width: 58mm;
-      background: #fff;
-      color: #000;
-      padding: 2mm;
+      font-family: Arial, "Helvetica Neue", sans-serif;
     }
 
     .label-container {
-      width: 100%;
+      width: 58mm;
+      max-width: 100%;
+      margin: 0 auto;
       border: 1.5px solid #000;
       border-radius: 6px;
       overflow: hidden;
       background: #fff;
+      color: #000;
     }
 
-    /* ЮҚORI QORA QISM */
-    .header {
+    /* YUQORI QORA QISM */
+    .label-container .header {
       background: #000;
       color: #fff;
       text-align: center;
       padding: 5px 4px 6px 4px;
     }
 
-    .brand-name {
+    .label-container .brand-name {
       font-size: 13px;
       font-weight: 900;
       letter-spacing: 0.5px;
       text-transform: uppercase;
+      line-height: 1.2;
+      margin: 0;
     }
 
-    .order-date {
+    .label-container .order-date {
       font-size: 10px;
       font-weight: 600;
-      margin-top: 2px;
+      margin: 2px 0 0 0;
       opacity: 0.9;
+      line-height: 1.2;
     }
 
-    .order-id {
+    .label-container .order-id {
       font-size: 15px;
       font-weight: 900;
-      margin-top: 3px;
+      margin: 3px 0 0 0;
       letter-spacing: 0.3px;
       white-space: nowrap;
+      line-height: 1.2;
     }
 
     /* BO'LIMLAR */
-    .section {
+    .label-container .section {
       padding: 5px 6px;
       border-bottom: 1px dashed #000;
     }
 
-    .section-title {
+    .label-container .section-title {
       font-size: 8.5px;
       font-weight: 700;
       text-transform: uppercase;
       color: #222;
-      margin-bottom: 2px;
+      margin: 0 0 2px 0;
       letter-spacing: 0.4px;
+      line-height: 1.2;
     }
 
     /* KIMGA */
-    .client-name {
+    .label-container .client-name {
       font-size: 13px;
       font-weight: 800;
       text-transform: uppercase;
@@ -86,100 +81,119 @@
       overflow: hidden;
       text-overflow: ellipsis;
       line-height: 1.2;
+      margin: 0;
     }
 
-    .client-phone {
+    .label-container .client-phone {
       font-size: 13.5px;
       font-weight: 900;
       white-space: nowrap;
-      margin-top: 2px;
+      margin: 2px 0 0 0;
       letter-spacing: 0.2px;
+      line-height: 1.2;
     }
 
     /* QAYERGA */
-    .address-region {
+    .label-container .address-region {
       font-size: 11.5px;
       font-weight: 800;
       line-height: 1.2;
+      margin: 0;
     }
 
-    .address-street {
-      font-size: 10.5px;
-      font-weight: 500;
-      margin-top: 2px;
+    .label-container .address-street {
+      font-size: 11px;
+      font-weight: 900;
+      margin: 2px 0 0 0;
       padding-top: 2px;
       border-top: 0.5px dotted #666;
-      line-height: 1.2;
+      line-height: 1.25;
     }
 
     /* BUYURTMA */
-    .order-row {
+    .label-container .order-row {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
       font-size: 11px;
       font-weight: 700;
       gap: 4px;
+      line-height: 1.25;
     }
 
-    .item-name {
+    .label-container .item-name {
       flex: 1;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .item-price {
+    .label-container .item-price {
       font-weight: 800;
       white-space: nowrap;
     }
 
-    /* PASTKI QISM */
-    .footer-box {
+    /* PASTKI QISM (SUMMA O'RTAROQDA + QR) */
+    .label-container .footer-box {
       padding: 5px 6px;
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 5px;
+      justify-content: center;
+      gap: 6px;
     }
 
-    .cod-badge {
-      flex: 1;
+    .label-container .cod-badge {
       background: #000;
       color: #fff;
       border-radius: 4px;
-      padding: 4px 6px;
+      padding: 4px 8px;
       display: flex;
       flex-direction: column;
+      align-items: center;
       justify-content: center;
+      text-align: center;
     }
 
-    .cod-label {
+    .label-container .cod-label {
       font-size: 7.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.3px;
+      line-height: 1.15;
     }
 
-    .cod-amount {
+    .label-container .cod-amount {
       font-size: 14px;
       font-weight: 900;
       white-space: nowrap;
       margin-top: 1px;
+      line-height: 1.2;
     }
 
-    .cod-amount span {
+    .label-container .cod-amount span {
       font-size: 9.5px;
       font-weight: 700;
     }
 
-    .qr-box {
-      width: 42px;
-      height: 42px;
+    .label-container .qr-box {
+      width: 40px;
+      height: 40px;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
+    }
+
+    @media print {
+      @page {
+        size: 58mm auto;
+        margin: 0;
+      }
+
+      .label-container {
+        width: 58mm;
+        margin: 0;
+      }
     }
   </style>
 </head>
