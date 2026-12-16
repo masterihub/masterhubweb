@@ -650,6 +650,18 @@ async function viewAI() {
       <div class="small muted">Xato: ${esc(e.message || e)}</div></div>`;
     return;
   }
+  try { await loadProducts(); } catch (e) { /* mahsulotlar yuklanmasa ham sahifa ishlayveradi */ }
+  // AI xato yozgan bo'lishi mumkin: shubhali joylarni oldindan ko'rsatamiz
+  const issues = (l) => {
+    const r = [];
+    if (!/^\+998\d{9}$/.test(l.phone || "")) r.push("telefon raqami to'liq emas");
+    if (!l.region) r.push("viloyat yo'q"); else if (!l.district) r.push("tuman yo'q");
+    if (!l.address) r.push("mahalla/uy yo'q");
+    const t = String(l.product_text || "").toLowerCase().trim();
+    if (!t) r.push("mahsulot yozilmagan");
+    else if (!PRODUCTS.some((p) => t === p.name.toLowerCase() || t === p.code.toLowerCase())) r.push("mahsulot nomi ombordagi bilan mos emas");
+    return r;
+  };
   const names = { yangi: "Yangi", tasdiqlandi: "Tasdiqlangan", bekor: "Bekor qilingan", hammasi: "Hammasi" };
   const cnt = (k) => (k === "hammasi" ? leads.length : leads.filter((l) => l.status === k).length);
   const draw = () => {
@@ -662,12 +674,14 @@ async function viewAI() {
         <div class="small" style="margin-top:6px">${esc([l.region, l.district, l.address].filter(Boolean).join(", ") || "Manzil aniqlanmagan")}</div>
         <div class="row small" style="margin-top:4px"><span>${esc(l.product_text || "Mahsulot aniqlanmagan")}${l.qty > 1 ? " × " + l.qty : ""}</span><b class="right">${l.price ? money(l.price) : ""}</b></div>
         ${l.summary ? `<div class="quote">${esc(l.summary)}</div>` : ""}
+        ${l.status === "yangi" && issues(l).length ? `<div class="small" style="margin-top:6px;color:#d97706;font-weight:600">⚠ Tekshiring: ${esc(issues(l).join(", "))}</div>` : ""}
         ${l.status === "bekor" ? `<div class="small neg">Bekor sababi: ${esc(l.cancel_reason)}</div>` : ""}
         <div class="row end" style="justify-content:flex-start;margin-top:8px">
-          ${l.status === "yangi" ? `<button class="btn primary sm" data-ok="${l.id}">Tasdiqlash (buyurtma yaratish)</button><button class="btn danger sm" data-no="${l.id}">Bekor qilish</button>` : ""}
+          ${l.status === "yangi" ? `<button class="btn primary sm" data-ok="${l.id}">Tasdiqlash (buyurtma yaratish)</button><button class="btn sm" data-ledit="${l.id}">✏️ Tahrirlash</button><button class="btn danger sm" data-no="${l.id}">Bekor qilish</button>` : ""}
           ${l.order_id ? `<a class="btn sm" href="#/order/${l.order_id}">Buyurtmani ochish</a>` : ""}</div></div>`).join("") : `<div class="empty">Bu bo'limda lid yo'q</div>`}`;
     $$(".tab").forEach((b) => (b.onclick = () => { aiTab = b.dataset.t; draw(); }));
     $("#addlead").onclick = () => leadForm(viewAI);
+    $$("[data-ledit]").forEach((b) => (b.onclick = () => leadForm(viewAI, leads.find((x) => x.id === b.dataset.ledit))));
     $$("[data-ok]").forEach((b) => (b.onclick = () => {
       const l = leads.find((x) => x.id === b.dataset.ok);
       PREFILL = { leadId: l.id, product_text: l.product_text, qty: l.qty, price: l.price,
@@ -688,18 +702,28 @@ async function viewAI() {
   };
   draw();
 }
-function leadForm(done) {
-  modal("Qo'lda lid qo'shish", `<div class="stack">
-    <div class="grid2"><div><label>Ism</label><input name="customer_name"></div><div><label>Telefon</label><input name="phone" inputmode="tel" placeholder="90 123 45 67"></div></div>
-    <div class="grid2"><div><label>Viloyat</label><select name="region"><option value="">Tanlang</option>${Object.keys(window.REGIONS).map((r) => `<option>${esc(r)}</option>`).join("")}</select></div><div><label>Tuman / shahar</label><input name="district"></div></div>
-    <div><label>Mahalla va uy</label><input name="address"></div>
-    <div class="grid2"><div><label>Mahsulot</label><input name="product_text"></div><div><label>Soni</label><input name="qty" inputmode="numeric" value="1"></div></div>
-    <div class="grid2"><div><label>Umumiy narx</label><input name="price" inputmode="numeric"></div><div><label>Qayerdan</label><select name="source"><option value="qolda">Qo'lda</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="telegram">Telegram</option></select></div></div>
-    <div><label>Izoh / suhbat mazmuni</label><textarea name="summary"></textarea></div></div>`,
+function leadForm(done, l) {
+  const v = l || {};
+  const dists = (r) => window.REGIONS[r] || [];
+  const distOpts = (r, cur) => `<option value="">Tanlang</option>` + [...new Set([...dists(r), ...(cur ? [cur] : [])])].map((x) => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("");
+  modal(l ? "Lidni tahrirlash" : "Qo'lda lid qo'shish", `<div class="stack">
+    <div class="grid2"><div><label>Ism</label><input name="customer_name" value="${esc(v.customer_name)}"></div><div><label>Telefon</label><input name="phone" inputmode="tel" placeholder="90 123 45 67" value="${esc(v.phone)}"></div></div>
+    <div class="grid2"><div><label>Viloyat</label><select name="region"><option value="">Tanlang</option>${Object.keys(window.REGIONS).map((r) => `<option ${r === v.region ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></div><div><label>Tuman / shahar</label><select name="district">${distOpts(v.region, v.district)}</select></div></div>
+    <div><label>Mahalla va uy</label><input name="address" value="${esc(v.address)}"></div>
+    <div class="grid2"><div><label>Mahsulot (ro'yxatdan tanlang)</label><input name="product_text" list="plist" value="${esc(v.product_text)}"><datalist id="plist">${PRODUCTS.map((p) => `<option value="${esc(p.name)}">`).join("")}</datalist></div><div><label>Soni</label><input name="qty" inputmode="numeric" value="${v.qty || 1}"></div></div>
+    <div class="grid2"><div><label>Umumiy narx</label><input name="price" inputmode="numeric" value="${v.price || ""}"></div><div><label>Qayerdan</label><select name="source">${Object.entries(SRC).map(([k, t]) => `<option value="${k}" ${k === (v.source || "qolda") ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
+    <div><label>Izoh / suhbat mazmuni</label><textarea name="summary">${esc(v.summary)}</textarea></div></div>`,
   async (f) => {
-    await q(sb.from("ai_leads").insert({ source: f.get("source"), customer_name: String(f.get("customer_name") || "").trim(), phone: normPhone(f.get("phone")), region: f.get("region") || "", district: String(f.get("district") || "").trim(), address: String(f.get("address") || "").trim(), product_text: String(f.get("product_text") || "").trim(), qty: Math.max(1, num(f.get("qty")) || 1), price: num(f.get("price")), summary: String(f.get("summary") || "").trim() }));
-    toast("Lid qo'shildi"); done();
+    const row = { source: f.get("source"), customer_name: String(f.get("customer_name") || "").trim(), phone: normPhone(f.get("phone")), region: f.get("region") || "", district: String(f.get("district") || "").trim(), address: String(f.get("address") || "").trim(), product_text: String(f.get("product_text") || "").trim(), qty: Math.max(1, num(f.get("qty")) || 1), price: num(f.get("price")), summary: String(f.get("summary") || "").trim() };
+    if (l) await q(sb.from("ai_leads").update(row).eq("id", l.id)); else await q(sb.from("ai_leads").insert(row));
+    toast(l ? "Lid yangilandi" : "Lid qo'shildi"); done();
   });
+  const m = [...document.querySelectorAll(".modal")].pop(), rs = $("[name=region]", m), ds = $("[name=district]", m);
+  const pr = $("[name=product_text]", m), pc = $("[name=price]", m), qt = $("[name=qty]", m);
+  rs.onchange = () => { ds.innerHTML = distOpts(rs.value, ""); };
+  // mahsulot tanlansa va narx bo'sh bo'lsa, narxni o'zi hisoblaydi
+  const autoPrice = () => { const p = PRODUCTS.find((x) => x.name.toLowerCase() === pr.value.trim().toLowerCase()); if (p && (!pc.value || pc.dataset.auto)) { pc.value = p.sell_price * (Math.max(1, num(qt.value)) || 1); pc.dataset.auto = "1"; } };
+  pr.onchange = autoPrice; qt.oninput = autoPrice; pc.oninput = () => { delete pc.dataset.auto; };
 }
 function viewSoon(k) {
   const v = SOON[k] || ["•", "Bo'lim", ""];
