@@ -241,12 +241,16 @@ async function viewOrder(id) {
   drawOrder();
 }
 
+const isNewGrp = (it) => !it.id && it.product_id;
+const grpStart = (i) => { const a = cur.items[i], b = cur.items[i - 1]; return !(b && isNewGrp(a) && isNewGrp(b) && a.product_id === b.product_id); };
+const grpSize = (i) => { let n = 1; while (cur.items[i + n] && isNewGrp(cur.items[i + n]) && cur.items[i + n].product_id === cur.items[i].product_id) n++; return n; };
 function itemsHtml() {
   if (!cur.items.length) return `<div class="muted small">Mahsulot qo'shilmagan</div>`;
   return cur.items.map((it, i) => `<div class="ln" data-i="${i}">
     <div class="nm"><label>Mahsulot</label><select data-f="product_id">
       <option value="">— qo'lda yozish —</option>${PRODUCTS.map((p) => `<option value="${p.id}" ${p.id === it.product_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
       ${it.product_id ? "" : `<input data-f="name" placeholder="Mahsulot nomi" value="${esc(it.name)}" style="margin-top:6px">`}</div>
+    ${isNewGrp(it) && grpStart(i) ? `<div><label>Soni (dona)</label><input data-f="qty" inputmode="numeric" value="${grpSize(i)}"></div>` : `<div></div>`}
     <div><label>Sotish narxi</label><input data-f="price" inputmode="numeric" value="${it.price || ""}"></div>
     <div><label>Tan narx</label><input data-f="cost" inputmode="numeric" value="${it.cost || ""}"></div>
     <button type="button" class="btn sm danger" data-del="${i}">✕</button>
@@ -331,7 +335,9 @@ function bindOrder() {
   form.delivery_cost.oninput = recalc;
   $("#additem").onclick = () => { cur.items.push({ product_id: "", name: "", price: 0, cost: 0 }); $("#lines").innerHTML = itemsHtml(); };
   $("#lines").addEventListener("change", (e) => {
-    const row = e.target.closest(".ln"); if (!row || e.target.dataset.f !== "product_id") return;
+    const row = e.target.closest(".ln"); if (!row) return;
+    if (e.target.dataset.f === "qty") { setTimeout(() => { $("#lines").innerHTML = itemsHtml(); syncTotal(); }, 0); return; }
+    if (e.target.dataset.f !== "product_id") return;
     const it = cur.items[+row.dataset.i], p = PRODUCTS.find((x) => x.id === e.target.value);
     it.product_id = e.target.value;
     if (p) { it.name = p.name; it.price = p.sell_price; it.cost = p.cost_price; }
@@ -340,6 +346,12 @@ function bindOrder() {
   $("#lines").addEventListener("input", (e) => {
     const row = e.target.closest(".ln"); if (!row || !e.target.dataset.f || e.target.dataset.f === "product_id") return;
     const it = cur.items[+row.dataset.i], f = e.target.dataset.f;
+    if (f === "qty") {
+      const i = +row.dataset.i, n = Math.max(1, Math.min(50, num(e.target.value) || 1)), g = grpSize(i);
+      if (n > g) cur.items.splice(i + g, 0, ...Array.from({ length: n - g }, () => ({ product_id: it.product_id, name: it.name, price: it.price, cost: it.cost })));
+      else if (n < g) cur.items.splice(i + n, g - n);
+      return syncTotal();
+    }
     it[f] = f === "name" ? e.target.value : num(e.target.value);
     if (f === "price") syncTotal(); else recalc();
   });
