@@ -277,7 +277,17 @@ async function viewOrders() {
 }
 
 /* ---------- 2. Buyurtma sahifasi ---------- */
-let cur = null; // {order, items, events, manualTotal}
+let cur = null; // {order, items, events, manualTotal, disc, discTouched}
+/* Chegirma: 2 va undan ko'p mahsulotga avtomatik 5%. Foizni o'zgartirsa yoki jami summani qo'lda yozsa bo'ladi. */
+const DISC_PCT = 5, DISC_MIN_ITEMS = 2;
+const autoDisc = (n) => (n >= DISC_MIN_ITEMS ? DISC_PCT : 0);
+const calcTotal = (sum, d) => Math.round(sum * (1 - (d || 0) / 100));
+function initDisc(c) { // saqlangan buyurtma uchun chegirma foizini jami summadan topadi
+  const sum = c.items.reduce((s, i) => s + (i.price || 0), 0), t = c.order.total || 0;
+  c.disc = sum > 0 && t < sum ? Math.round((1 - t / sum) * 100) : 0;
+  c.discTouched = c.disc !== autoDisc(c.items.length);
+  c.manualTotal = t !== calcTotal(sum, c.disc);
+}
 const FIELD_NAMES = { customer_name: "Ism", phone: "Telefon", region: "Viloyat", district: "Tuman/shahar", address: "Mahalla va uy", note: "Izoh", total: "Jami summa", delivery_cost: "Pochta narxi", tracking_number: "Kuzatuv raqami" };
 
 async function viewOrder(id) {
@@ -287,11 +297,13 @@ async function viewOrder(id) {
     const txt = (P.product_text || "").toLowerCase();
     const p = txt && PRODUCTS.find((x) => txt.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(txt));
     const n = Math.max(1, Math.min(50, P.qty || 1));
-    const each = p ? (P.price ? Math.round(P.price / n) : p.sell_price) : Math.round((P.price || 0) / n);
+    const each = p ? p.sell_price : Math.round((P.price || 0) / n);
     const items = Array.from({ length: n }, () => p ? { product_id: p.id, name: p.name, price: each, cost: p.cost_price } : { product_id: "", name: P.product_text || "", price: each, cost: 0 });
-    cur = { order: { status: "qoralama", total: items.reduce((s, i) => s + i.price, 0), delivery_cost: 0, tracking_number: "", ...P.order }, items, events: [], manualTotal: false, leadId: P.leadId };
+    const sum0 = items.reduce((s, i) => s + i.price, 0);
+    cur = { order: { status: "qoralama", total: P.price || calcTotal(sum0, autoDisc(n)), delivery_cost: 0, tracking_number: "", ...P.order }, items, events: [], manualTotal: false, leadId: P.leadId };
+    initDisc(cur);
   } else if (id === "new") {
-    cur = { order: { status: "qoralama", customer_name: "", phone: "", region: "", district: "", address: "", note: "", total: 0, delivery_cost: 0, tracking_number: "" }, items: [], events: [], manualTotal: false };
+    cur = { order: { status: "qoralama", customer_name: "", phone: "", region: "", district: "", address: "", note: "", total: 0, delivery_cost: 0, tracking_number: "" }, items: [], events: [], manualTotal: false, disc: 0, discTouched: false };
   } else {
     const [o] = await q(sb.from("orders").select("*").eq("id", id));
     if (!o) { $("#main").innerHTML = `<div class="empty">Buyurtma topilmadi</div>`; return; }
@@ -300,7 +312,8 @@ async function viewOrder(id) {
     const units = ids.length ? await q(sb.from("units").select("id,serial,status,auto").in("id", ids)) : [];
     items.forEach((i) => { const u = units.find((x) => x.id === i.unit_id); i.serial = u?.serial || ""; i.ustatus = u?.status || ""; i.auto = !!u?.auto; });
     const events = await q(sb.from("order_events").select("*").eq("order_id", id).order("at"));
-    cur = { order: o, items, events, manualTotal: o.total !== items.reduce((s, i) => s + i.price, 0) };
+    cur = { order: o, items, events, manualTotal: false };
+    initDisc(cur);
   }
   drawOrder();
 }
@@ -362,6 +375,7 @@ function drawOrder() {
   <div class="card"><h2>Mahsulotlar</h2><div class="lines" id="lines">${itemsHtml()}</div>
     <div class="row end" style="justify-content:flex-start"><button type="button" class="btn sm" id="additem">+ Mahsulot qo'shish</button></div></div>
   <div class="card stack"><div class="grid2">
+    <div><label>Chegirma (%) — ${DISC_MIN_ITEMS} va undan ko'p mahsulotga avtomatik ${DISC_PCT}%</label><input name="discount" inputmode="numeric" value="${cur.disc || ""}" placeholder="0"></div>
     <div><label>Jami (mijozdan olinadi)</label><input name="total" inputmode="numeric" value="${o.total || ""}"></div>
     <div><label>Pochta xizmati narxi</label><input name="delivery_cost" inputmode="numeric" value="${o.delivery_cost || ""}"></div></div>
     <div><label>Chopar kuzatuv raqami</label><div class="row"><input name="tracking_number" class="grow" placeholder="16 xonali raqam" value="${esc(o.tracking_number)}">
@@ -406,7 +420,7 @@ function recalc() {
   const cost = cur.items.reduce((s, i) => s + (i.cost || 0), 0);
   const tot = num($("#of [name=total]").value), dl = num($("#of [name=delivery_cost]").value);
   const profit = tot - cost - dl;
-  $("#calc").innerHTML = `<dt>Mahsulotlar narxi</dt><dd>${money(sum)}</dd><dt>Tan narx</dt><dd>${money(cost)}</dd><dt>Pochta</dt><dd>${money(dl)}</dd>
+  $("#calc").innerHTML = `<dt>Mahsulotlar narxi</dt><dd>${money(sum)}</dd>${sum > tot && sum > 0 ? `<dt>Chegirma (${Math.round((1 - tot / sum) * 100)}%)</dt><dd>− ${money(sum - tot)}</dd>` : ""}<dt>Tan narx</dt><dd>${money(cost)}</dd><dt>Pochta</dt><dd>${money(dl)}</dd>
   <dt><b>Taxminiy foyda</b></dt><dd class="sum ${profit < 0 ? "neg" : "pos"}">${money(profit)}</dd>`;
 }
 function bindOrder() {
@@ -415,7 +429,13 @@ function bindOrder() {
     const d = window.REGIONS[form.region.value] || [];
     form.district.innerHTML = `<option value="">Tanlang</option>` + d.map((x) => `<option>${esc(x)}</option>`).join("");
   };
-  form.total.oninput = () => { cur.manualTotal = true; recalc(); };
+  form.total.oninput = () => {
+    cur.manualTotal = true;
+    const sum = cur.items.reduce((s, i) => s + (i.price || 0), 0), t = num(form.total.value);
+    form.discount.value = sum > 0 && t < sum ? Math.round((1 - t / sum) * 100) || "" : ""; // faqat ko'rsatish uchun
+    recalc();
+  };
+  form.discount.oninput = () => { cur.disc = Math.min(100, num(form.discount.value)); cur.discTouched = true; cur.manualTotal = false; syncTotal(); };
   form.delivery_cost.oninput = recalc;
   $("#additem").onclick = () => { cur.items.push({ product_id: "", name: "", price: 0, cost: 0 }); $("#lines").innerHTML = itemsHtml(); };
   $("#lines").addEventListener("change", (e) => {
@@ -461,7 +481,10 @@ function bindOrder() {
   $$("[data-act]", form).forEach((b) => (b.onclick = () => run(() => doAction(b.dataset.act))));
 }
 function syncTotal() {
-  if (!cur.manualTotal) $("#of [name=total]").value = cur.items.reduce((s, i) => s + (i.price || 0), 0) || "";
+  const before = cur.disc || 0;
+  if (!cur.discTouched) { cur.disc = autoDisc(cur.items.length); $("#of [name=discount]").value = cur.disc || ""; }
+  if (!cur.manualTotal) $("#of [name=total]").value = calcTotal(cur.items.reduce((s, i) => s + (i.price || 0), 0), cur.disc) || "";
+  if (!cur.discTouched && (cur.disc || 0) !== before) toast(cur.disc ? `${cur.items.length} ta mahsulot: ${cur.disc}% chegirma qo'shildi (o'zgartirsangiz bo'ladi)` : "Chegirma olib tashlandi");
   recalc();
 }
 let busy = false;
@@ -495,7 +518,8 @@ async function saveOrder() {
   if (!order.id) {
     const [o] = await q(sb.from("orders").insert({ ...data, number: genNumber(), status: "qoralama", updated_by: USER.id }).select());
     order = o; cur.order = o;
-    await ev(o.id, "Yaratildi", cur.leadId ? "AI lididan yaratildi" : "Buyurtma yaratildi");
+    const sumNow = cur.items.reduce((s, i) => s + (i.price || 0), 0);
+    await ev(o.id, "Yaratildi", (cur.leadId ? "AI lididan yaratildi" : "Buyurtma yaratildi") + (sumNow > data.total && data.total > 0 ? `. Chegirma: ${Math.round((1 - data.total / sumNow) * 100)}% (${money(sumNow - data.total)})` : ""));
     if (cur.leadId) {
       try { await q(sb.from("ai_leads").update({ status: "tasdiqlandi", order_id: o.id, decided_at: new Date().toISOString(), decided_by: USER.id }).eq("id", cur.leadId)); } catch (e) { console.error(e); }
       cur.leadId = null;
@@ -606,6 +630,8 @@ function printOrderLabel() {
   });
   const rows = [...m.values()];
   const lines = rows.map((r) => `<div class="ln fit"><span>${r.qty}× ${esc(r.name)}</span><span class="p">${moneyNum(r.price * r.qty)}</span></div>`).join("") || `<div class="ln"><span>—</span></div>`;
+  const sumAll = cur.items.reduce((s, i) => s + (i.price || 0), 0), discAmt = sumAll - (o.total || 0);
+  const discLine = discAmt > 0 && sumAll > 0 ? `<div class="ln fit"><span>Chegirma ${Math.round((discAmt / sumAll) * 100)}%</span><span class="p">−${moneyNum(discAmt)}</span></div>` : "";
   const date = fmtDT(o.created_at).slice(0, 10);
   const html = `${ticketHead(s, date, o.number)}
     <div class="body">
@@ -619,7 +645,7 @@ function printOrderLabel() {
       ${o.address ? `<div class="w3 fit">${esc(o.address)}</div>` : ""}
       <div class="cut"></div>
       <div class="k">BUYURTMA (${cur.items.length} ta)</div>
-      ${lines}
+      ${lines}${discLine}
       <div class="pay"><span>MIJOZDAN OLINADI</span><b class="fit">${moneyNum(o.total)} so'm</b></div>
       <div class="foot"><div class="info"><div class="fit">Sotuvchi: <b>${esc(s.seller_name)}</b></div><div class="fit">${esc(s.seller_phone)}</div></div>${dmCanvas(o.number + " " + (o.phone || ""))}</div>
     </div>`;
@@ -640,6 +666,11 @@ function printItemLabels() {
 let aiTab = "yangi";
 const AI_ST = { yangi: "Yangi", tasdiqlandi: "Tasdiqlangan", bekor: "Bekor qilingan" };
 const SRC = { instagram: "Instagram", facebook: "Facebook", telegram: "Telegram", qolda: "Qo'lda" };
+function findProduct(txt) {
+  const t = String(txt || "").toLowerCase().trim(); if (!t) return null;
+  return PRODUCTS.find((p) => t === p.code.toLowerCase() || t === p.name.toLowerCase())
+    || PRODUCTS.find((p) => t.length >= 3 && (t.includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(t))) || null;
+}
 async function viewAI() {
   shell("ai", `<div class="empty">Yuklanmoqda…</div>`);
   let leads;
@@ -651,6 +682,10 @@ async function viewAI() {
     return;
   }
   try { await loadProducts(); } catch (e) { /* mahsulotlar yuklanmasa ham sahifa ishlayveradi */ }
+  let counts = [];
+  try { counts = await q(sb.from("unit_counts").select("*")); } catch (e) { counts = []; }
+  // Hali hech kimga va'da qilinmagan (erkin) donalar soni. Bu raqamni faqat siz ko'rasiz.
+  const freeOf = (pid) => counts.filter((c) => c.product_id === pid && STOCK_OK.includes(c.status)).reduce((s, c) => s + c.n, 0);
   // AI xato yozgan bo'lishi mumkin: shubhali joylarni oldindan ko'rsatamiz
   const issues = (l) => {
     const r = [];
@@ -662,6 +697,11 @@ async function viewAI() {
     else if (!PRODUCTS.some((p) => t === p.name.toLowerCase() || t === p.code.toLowerCase())) r.push("mahsulot nomi ombordagi bilan mos emas");
     return r;
   };
+  const stockChip = (l) => {
+    const p = findProduct(l.product_text); if (!p) return "";
+    const f = freeOf(p.id), need = l.qty || 1;
+    return f >= need ? `<span class="chip st-omborda">Omborda bor</span>` : `<span class="chip st-late">Omborda yetmaydi: kerak ${need}, bor ${f}</span>`;
+  };
   const names = { yangi: "Yangi", tasdiqlandi: "Tasdiqlangan", bekor: "Bekor qilingan", hammasi: "Hammasi" };
   const cnt = (k) => (k === "hammasi" ? leads.length : leads.filter((l) => l.status === k).length);
   const draw = () => {
@@ -670,7 +710,7 @@ async function viewAI() {
       <div class="acts"><button class="btn primary" id="addlead">+ Qo'lda lid qo'shish</button></div></div>
       <div class="tabs">${Object.keys(names).map((k) => `<button class="tab ${k === aiTab ? "on" : ""}" data-t="${k}">${names[k]}<i>${cnt(k)}</i></button>`).join("")}</div>
       ${list.length ? list.map((l) => `<div class="card lead">
-        <div class="row"><span class="chip src src-${esc(l.source)}">${SRC[l.source] || esc(l.source)}</span><b>${esc(l.customer_name || "Ismsiz")} · ${esc(fmtPhone(l.phone) || "telefon yo'q")}</b><span class="chip st-${l.status}">${AI_ST[l.status]}</span><span class="muted small right">${fmtDT(l.created_at)}</span></div>
+        <div class="row"><span class="chip src src-${esc(l.source)}">${SRC[l.source] || esc(l.source)}</span><b>${esc(l.customer_name || "Ismsiz")} · ${esc(fmtPhone(l.phone) || "telefon yo'q")}</b><span class="chip st-${l.status}">${AI_ST[l.status]}</span>${l.status === "yangi" ? stockChip(l) : ""}<span class="muted small right">${fmtDT(l.created_at)}</span></div>
         <div class="small" style="margin-top:6px">${esc([l.region, l.district, l.address].filter(Boolean).join(", ") || "Manzil aniqlanmagan")}</div>
         <div class="row small" style="margin-top:4px"><span>${esc(l.product_text || "Mahsulot aniqlanmagan")}${l.qty > 1 ? " × " + l.qty : ""}</span><b class="right">${l.price ? money(l.price) : ""}</b></div>
         ${l.summary ? `<div class="quote">${esc(l.summary)}</div>` : ""}
@@ -711,7 +751,7 @@ function leadForm(done, l) {
     <div class="grid2"><div><label>Viloyat</label><select name="region"><option value="">Tanlang</option>${Object.keys(window.REGIONS).map((r) => `<option ${r === v.region ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></div><div><label>Tuman / shahar</label><select name="district">${distOpts(v.region, v.district)}</select></div></div>
     <div><label>Mahalla va uy</label><input name="address" value="${esc(v.address)}"></div>
     <div class="grid2"><div><label>Mahsulot (ro'yxatdan tanlang)</label><input name="product_text" list="plist" value="${esc(v.product_text)}"><datalist id="plist">${PRODUCTS.map((p) => `<option value="${esc(p.name)}">`).join("")}</datalist></div><div><label>Soni</label><input name="qty" inputmode="numeric" value="${v.qty || 1}"></div></div>
-    <div class="grid2"><div><label>Umumiy narx</label><input name="price" inputmode="numeric" value="${v.price || ""}"></div><div><label>Qayerdan</label><select name="source">${Object.entries(SRC).map(([k, t]) => `<option value="${k}" ${k === (v.source || "qolda") ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
+    <div class="grid2"><div><label>Umumiy narx (2 va undan ko'p donaga 5% chegirma)</label><input name="price" inputmode="numeric" value="${v.price || ""}"></div><div><label>Qayerdan</label><select name="source">${Object.entries(SRC).map(([k, t]) => `<option value="${k}" ${k === (v.source || "qolda") ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
     <div><label>Izoh / suhbat mazmuni</label><textarea name="summary">${esc(v.summary)}</textarea></div></div>`,
   async (f) => {
     const row = { source: f.get("source"), customer_name: String(f.get("customer_name") || "").trim(), phone: normPhone(f.get("phone")), region: f.get("region") || "", district: String(f.get("district") || "").trim(), address: String(f.get("address") || "").trim(), product_text: String(f.get("product_text") || "").trim(), qty: Math.max(1, num(f.get("qty")) || 1), price: num(f.get("price")), summary: String(f.get("summary") || "").trim() };
@@ -721,8 +761,11 @@ function leadForm(done, l) {
   const m = [...document.querySelectorAll(".modal")].pop(), rs = $("[name=region]", m), ds = $("[name=district]", m);
   const pr = $("[name=product_text]", m), pc = $("[name=price]", m), qt = $("[name=qty]", m);
   rs.onchange = () => { ds.innerHTML = distOpts(rs.value, ""); };
-  // mahsulot tanlansa va narx bo'sh bo'lsa, narxni o'zi hisoblaydi
-  const autoPrice = () => { const p = PRODUCTS.find((x) => x.name.toLowerCase() === pr.value.trim().toLowerCase()); if (p && (!pc.value || pc.dataset.auto)) { pc.value = p.sell_price * (Math.max(1, num(qt.value)) || 1); pc.dataset.auto = "1"; } };
+  // mahsulot tanlansa va narx bo'sh bo'lsa, narxni o'zi hisoblaydi (2 va undan ko'p dona: 5% chegirma bilan)
+  const autoPrice = () => {
+    const p = PRODUCTS.find((x) => x.name.toLowerCase() === pr.value.trim().toLowerCase());
+    if (p && (!pc.value || pc.dataset.auto)) { const n = Math.max(1, num(qt.value) || 1); pc.value = calcTotal(p.sell_price * n, autoDisc(n)); pc.dataset.auto = "1"; }
+  };
   pr.onchange = autoPrice; qt.oninput = autoPrice; pc.oninput = () => { delete pc.dataset.auto; };
 }
 function viewSoon(k) {
