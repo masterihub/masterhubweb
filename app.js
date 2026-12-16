@@ -489,14 +489,21 @@ async function doAction(act) {
 function dmCanvas(text, cls) { return `<div class="${cls || "code"}"><canvas data-dm="${esc(text)}"></canvas></div>`; }
 function printLabels(htmlList, heightMm) {
   const area = $("#printArea");
-  area.innerHTML = htmlList.map((h) => `<div class="tk" style="height:${heightMm}mm">${h}</div>`).join("");
+  area.innerHTML = htmlList.map((h) => `<div class="tk">${h}</div>`).join("");
   $$("canvas[data-dm]", area).forEach((c) => {
     try { window.bwipjs.toCanvas(c, { bcid: "datamatrix", text: c.dataset.dm, scale: 4, paddingwidth: 0, paddingheight: 0 }); } catch (e) { console.error(e); }
   });
-  let st = $("#pageStyle"); if (!st) { st = document.createElement("style"); st.id = "pageStyle"; document.head.appendChild(st); }
-  st.textContent = `@media print{@page{size:58mm ${heightMm}mm;margin:0}}`;
-  document.body.classList.add("printing");
+  // O'lchash uchun chekni ekrandan tashqarida vaqtincha ko'rsatamiz (aks holda o'lcham 0 chiqadi)
+  area.style.cssText = "display:block;position:absolute;left:-9999px;top:0;visibility:hidden";
   fitText(area);
+  let hmm = 0;
+  $$(".tk", area).forEach((t) => { t.style.height = "auto"; hmm = Math.max(hmm, t.getBoundingClientRect().height / 3.7795); });
+  hmm = Math.max(Math.ceil(hmm + 1.5), 30);
+  $$(".tk", area).forEach((t) => { t.style.height = hmm + "mm"; });
+  area.style.cssText = "";
+  let st = $("#pageStyle"); if (!st) { st = document.createElement("style"); st.id = "pageStyle"; document.head.appendChild(st); }
+  st.textContent = `@media print{@page{size:58mm ${hmm}mm;margin:0}}`;
+  document.body.classList.add("printing");
   const off = () => { document.body.classList.remove("printing"); window.removeEventListener("afterprint", off); };
   window.addEventListener("afterprint", off);
   setTimeout(() => window.print(), 200);
@@ -505,7 +512,7 @@ const moneyNum = (n) => (Math.round(Number(n) || 0)).toLocaleString("en-US").rep
 function fitText(root) {
   $$(".fit", root).forEach((el) => {
     let fs = parseFloat(getComputedStyle(el).fontSize), n = 0;
-    while (el.scrollWidth > el.clientWidth + 0.5 && fs > 5 && n++ < 80) { fs *= 0.96; el.style.fontSize = fs + "px"; }
+    while (el.scrollWidth > el.clientWidth && fs > 3 && n++ < 120) { fs *= 0.96; el.style.fontSize = fs + "px"; }
   });
 }
 function ticketHead(s, tag, big) {
