@@ -62,11 +62,10 @@ function modal(title, body, onOk, okText = "Saqlash") {
 /* ---------- tema ---------- */
 function applyTheme() {
   const t = lsGet("theme");
-  if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+  document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
 }
 function toggleTheme() {
-  const cur = document.documentElement.getAttribute("data-theme") ||
-    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
   const next = cur === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
   lsSet("theme", next);
@@ -93,8 +92,8 @@ const unitStatusFor = (os) => ({ qoralama: "buyurtmada", tasdiqlangan: "buyurtma
 
 /* ---------- kirish ---------- */
 function renderLogin(msg) {
-  app.innerHTML = `<div class="login"><h1 style="color:var(--brand);margin-bottom:4px">MasterHub</h1>
-  <p class="muted" style="margin-top:0">Buyurtmalar va ombor hisobi</p>
+  app.innerHTML = `<div class="login"><div class="hero"><h1>MasterHub</h1>
+  <p>Buyurtmalar va ombor hisobi</p></div>
   <form id="lf" class="card stack">
     <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
     <div><label>Parol</label><input name="password" type="password" autocomplete="current-password" required></div>
@@ -486,12 +485,11 @@ async function doAction(act) {
   if (location.hash === "#/order/" + id) viewOrder(id); else location.hash = "#/order/" + id;
 }
 
-/* ---------- 3. Chek chiqarish (58mm) ---------- */
-function labelHeader(o) { return `<div class="box"><div class="name">👤 ${esc(o.customer_name)}</div><div class="phone">${esc(fmtPhone(o.phone))}</div></div>`; }
-function dmCanvas(text) { return `<div class="code"><canvas data-dm="${esc(text)}"></canvas></div>`; }
+/* ---------- 3. Chek chiqarish (58mm) — "Bilet" uslubi ---------- */
+function dmCanvas(text, cls) { return `<div class="${cls || "code"}"><canvas data-dm="${esc(text)}"></canvas></div>`; }
 function printLabels(htmlList, heightMm) {
   const area = $("#printArea");
-  area.innerHTML = htmlList.map((h) => `<div class="lbl" style="height:${heightMm}mm">${h}</div>`).join("");
+  area.innerHTML = htmlList.map((h) => `<div class="tk" style="height:${heightMm}mm">${h}</div>`).join("");
   $$("canvas[data-dm]", area).forEach((c) => {
     try { window.bwipjs.toCanvas(c, { bcid: "datamatrix", text: c.dataset.dm, scale: 4, paddingwidth: 0, paddingheight: 0 }); } catch (e) { console.error(e); }
   });
@@ -502,23 +500,47 @@ function printLabels(htmlList, heightMm) {
   window.addEventListener("afterprint", off);
   setTimeout(() => window.print(), 200);
 }
+const moneyNum = (n) => (Math.round(Number(n) || 0)).toLocaleString("en-US").replace(/,/g, " ");
+function ticketHead(s, tag, big) {
+  return `<div class="top"><b>${esc(s.site_name || "MasterHub")}</b><span>${esc(tag)}</span></div><div class="no">${esc(big)}</div>`;
+}
 function printOrderLabel() {
   const o = cur.order, s = SETTINGS;
-  const addr = [o.region, o.district, o.address].filter(Boolean).join(", ");
-  const items = groupNames(cur.items).map(esc).join("<br>");
-  printLabels([`<div class="frame">${labelHeader(o)}
-    <div class="box"><div class="addr">📍 ${esc(addr)}</div></div>
-    <div class="head"><span>Mahsulotlar</span><span>Jami: ${money(o.total)}</span></div>
-    <div class="box"><div class="prod">${items || "—"}</div></div>
-    <div class="meta"><div>🏪 Sotuvchi: ${esc(s.seller_name)} ${esc(s.seller_phone)}</div><div>🎧 Buyurtma: ${esc(o.number)}</div><div>🕑 Sana: ${esc(fmtDT(o.created_at).slice(0, 10))} &nbsp;🌐 Sayt: ${esc(s.site_name || "")}</div></div>
-    <div class="sep"></div>${dmCanvas(o.number + " " + (o.phone || ""))}</div>`], s.label_height || 80);
+  const m = new Map();
+  cur.items.forEach((i) => {
+    const k = i.name + "|" + (i.price || 0);
+    const e = m.get(k) || { name: i.name, price: i.price || 0, qty: 0 };
+    e.qty++; m.set(k, e);
+  });
+  const rows = [...m.values()];
+  const place = [o.region, o.district].filter(Boolean).join(", ");
+  const lines = rows.map((r) => `<div class="ln"><span class="q">${r.qty}×</span><span class="n">${esc(r.name)}</span><span class="d"></span><span class="p">${moneyNum(r.price * r.qty)}</span></div>`).join("") || `<div class="ln"><span class="n">—</span></div>`;
+  const date = fmtDT(o.created_at).slice(0, 10);
+  const html = `${ticketHead(s, date, o.number)}
+    <div class="body">
+      <div class="k">KIMGA</div>
+      <div class="who">${esc(o.customer_name)}</div>
+      <div class="tel">${esc(fmtPhone(o.phone))}</div>
+      <div class="cut"></div>
+      <div class="k">QAYERGA</div>
+      <div class="where">${esc(place)}<small>${esc(o.address)}</small></div>
+      <div class="cut"></div>
+      <div class="k">BUYURTMA (${cur.items.length} ta)</div>
+      ${lines}
+      <div class="pay"><span>MIJOZDAN<br>OLINADI</span><b>${moneyNum(o.total)} <small style="font-size:2.6mm">so'm</small></b></div>
+      <div class="foot"><div class="info">Sotuvchi: <b>${esc(s.seller_name)}</b><br>${esc(s.seller_phone)}</div>${dmCanvas(o.number + " " + (o.phone || ""))}</div>
+    </div>`;
+  printLabels([html], Math.max(s.label_height || 0, Math.ceil(90 + rows.length * 5)));
+}
+function unitTicket(s, tag, name, serial, infoHtml) {
+  return `${ticketHead(s, tag, serial)}<div class="body"><div class="k">MAHSULOT</div><div class="big">${esc(name)}</div>
+    ${infoHtml ? `<div class="cut"></div><div class="foot"><div class="info">${infoHtml}</div>${dmCanvas(serial)}</div>` : `${dmCanvas(serial, "center")}`}</div>`;
 }
 function printItemLabels() {
-  const o = cur.order;
+  const o = cur.order, s = SETTINGS;
   const list = cur.items.filter((i) => i.serial);
   if (!list.length) return toast("Raqamli mahsulot yo'q. Avval mahsulotni ombordagi ro'yxatdan tanlang", true);
-  printLabels(list.map((i) => `<div class="frame"><div class="big">${esc(i.name)}</div><div class="serialbig">${esc(i.serial)}</div>
-    <div class="meta"><div>${esc(o.number)}</div><div>${esc(o.customer_name)}</div></div><div class="sep"></div>${dmCanvas(i.serial)}</div>`), 50);
+  printLabels(list.map((i) => unitTicket(s, "DONA", i.name, i.serial, `<b>${esc(o.number)}</b><br>${esc(o.customer_name)}`)), 58);
 }
 
 /* ---------- 4. Ombor ---------- */
@@ -575,7 +597,7 @@ async function stockLabels(pid) {
   const p = PRODUCTS.find((x) => x.id === pid);
   const us = await q(sb.from("units").select("serial").eq("product_id", pid).in("status", STOCK_OK).order("serial").limit(200));
   if (!us.length) return toast("Omborda dona yo'q", true);
-  printLabels(us.map((u) => `<div class="frame"><div class="big">${esc(p.name)}</div><div class="serialbig">${esc(u.serial)}</div><div class="sep"></div>${dmCanvas(u.serial)}</div>`), 45);
+  printLabels(us.map((u) => unitTicket(SETTINGS, "OMBOR", p.name, u.serial, "")), 62);
 }
 
 /* ---------- 5. Dona sahifasi ---------- */
@@ -591,7 +613,7 @@ async function viewUnit(id) {
   <div class="row end" style="justify-content:flex-start"><button class="btn sm" id="ulbl">Chek chiqarish</button></div></div>
   <div class="card"><h2>Tarixi (qaysi buyurtmalarda bo'lgan)</h2>${hist.length ? `<ul class="timeline">${hist.map((h) => `<li><a href="#/order/${h.order_id}"><b>${esc(h.orders?.number || "")}</b></a> · ${esc(h.orders?.customer_name || "")} · <span class="chip st-${h.orders?.status}">${ST[h.orders?.status] || ""}</span>
     <div class="small">Sotish ${money(h.price)}, tan narx ${money(h.cost)}${h.orders?.status === "yetkazildi" ? `, foyda <b class="pos">${money(h.price - h.cost)}</b>` : ""}</div><div class="when">${fmtDT(h.created_at)}</div></li>`).join("")}</ul>` : `<div class="muted small">Hali hech qaysi buyurtmada bo'lmagan</div>`}</div>`;
-  $("#ulbl").onclick = () => printLabels([`<div class="frame"><div class="big">${esc(p?.name || "")}</div><div class="serialbig">${esc(u.serial)}</div><div class="sep"></div>${dmCanvas(u.serial)}</div>`], 45);
+  $("#ulbl").onclick = () => printLabels([unitTicket(SETTINGS, "OMBOR", p?.name || "", u.serial, "")], 62);
 }
 
 /* ---------- 6. Qidiruv ---------- */
