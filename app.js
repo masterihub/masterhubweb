@@ -496,13 +496,20 @@ function printLabels(htmlList, heightMm) {
   let st = $("#pageStyle"); if (!st) { st = document.createElement("style"); st.id = "pageStyle"; document.head.appendChild(st); }
   st.textContent = `@media print{@page{size:58mm ${heightMm}mm;margin:0}}`;
   document.body.classList.add("printing");
+  fitText(area);
   const off = () => { document.body.classList.remove("printing"); window.removeEventListener("afterprint", off); };
   window.addEventListener("afterprint", off);
   setTimeout(() => window.print(), 200);
 }
 const moneyNum = (n) => (Math.round(Number(n) || 0)).toLocaleString("en-US").replace(/,/g, " ");
+function fitText(root) {
+  $$(".fit", root).forEach((el) => {
+    let fs = parseFloat(getComputedStyle(el).fontSize), n = 0;
+    while (el.scrollWidth > el.clientWidth + 0.5 && fs > 5 && n++ < 80) { fs *= 0.96; el.style.fontSize = fs + "px"; }
+  });
+}
 function ticketHead(s, tag, big) {
-  return `<div class="top"><b>${esc(s.site_name || "MasterHub")}</b><span>${esc(tag)}</span></div><div class="no">${esc(big)}</div>`;
+  return `<div class="top"><b class="fit">${esc(s.site_name || "MasterHub")}</b><span>${esc(tag)}</span></div><div class="no fit">${esc(big)}</div>`;
 }
 function printOrderLabel() {
   const o = cur.order, s = SETTINGS;
@@ -513,34 +520,35 @@ function printOrderLabel() {
     e.qty++; m.set(k, e);
   });
   const rows = [...m.values()];
-  const place = [o.region, o.district].filter(Boolean).join(", ");
-  const lines = rows.map((r) => `<div class="ln"><span class="q">${r.qty}×</span><span class="n">${esc(r.name)}</span><span class="d"></span><span class="p">${moneyNum(r.price * r.qty)}</span></div>`).join("") || `<div class="ln"><span class="n">—</span></div>`;
+  const lines = rows.map((r) => `<div class="ln fit"><span>${r.qty}× ${esc(r.name)}</span><span class="p">${moneyNum(r.price * r.qty)}</span></div>`).join("") || `<div class="ln"><span>—</span></div>`;
   const date = fmtDT(o.created_at).slice(0, 10);
   const html = `${ticketHead(s, date, o.number)}
     <div class="body">
       <div class="k">KIMGA</div>
-      <div class="who">${esc(o.customer_name)}</div>
-      <div class="tel">${esc(fmtPhone(o.phone))}</div>
+      <div class="who fit">${esc(o.customer_name)}</div>
+      <div class="tel fit">${esc(fmtPhone(o.phone))}</div>
       <div class="cut"></div>
       <div class="k">QAYERGA</div>
-      <div class="where">${esc(place)}<small>${esc(o.address)}</small></div>
+      ${o.region ? `<div class="w1 fit">${esc(o.region)}</div>` : ""}
+      ${o.district ? `<div class="w2 fit">${esc(o.district)}</div>` : ""}
+      ${o.address ? `<div class="w3 fit">${esc(o.address)}</div>` : ""}
       <div class="cut"></div>
       <div class="k">BUYURTMA (${cur.items.length} ta)</div>
       ${lines}
-      <div class="pay"><span>MIJOZDAN<br>OLINADI</span><b>${moneyNum(o.total)} <small style="font-size:2.6mm">so'm</small></b></div>
-      <div class="foot"><div class="info">Sotuvchi: <b>${esc(s.seller_name)}</b><br>${esc(s.seller_phone)}</div>${dmCanvas(o.number + " " + (o.phone || ""))}</div>
+      <div class="pay"><span>MIJOZDAN OLINADI</span><b class="fit">${moneyNum(o.total)} so'm</b></div>
+      <div class="foot"><div class="info"><div class="fit">Sotuvchi: <b>${esc(s.seller_name)}</b></div><div class="fit">${esc(s.seller_phone)}</div></div>${dmCanvas(o.number + " " + (o.phone || ""))}</div>
     </div>`;
-  printLabels([html], Math.max(s.label_height || 0, Math.ceil(90 + rows.length * 5)));
+  printLabels([html], Math.max(s.label_height || 0, Math.ceil(96 + rows.length * 6)));
 }
 function unitTicket(s, tag, name, serial, infoHtml) {
-  return `${ticketHead(s, tag, serial)}<div class="body"><div class="k">MAHSULOT</div><div class="big">${esc(name)}</div>
+  return `${ticketHead(s, tag, serial)}<div class="body"><div class="k">MAHSULOT</div><div class="big fit">${esc(name)}</div>
     ${infoHtml ? `<div class="cut"></div><div class="foot"><div class="info">${infoHtml}</div>${dmCanvas(serial)}</div>` : `${dmCanvas(serial, "center")}`}</div>`;
 }
 function printItemLabels() {
   const o = cur.order, s = SETTINGS;
   const list = cur.items.filter((i) => i.serial);
   if (!list.length) return toast("Raqamli mahsulot yo'q. Avval mahsulotni ombordagi ro'yxatdan tanlang", true);
-  printLabels(list.map((i) => unitTicket(s, "DONA", i.name, i.serial, `<b>${esc(o.number)}</b><br>${esc(o.customer_name)}`)), 58);
+  printLabels(list.map((i) => unitTicket(s, "DONA", i.name, i.serial, `<div class="fit"><b>${esc(o.number)}</b></div><div class="fit">${esc(o.customer_name)}</div>`)), 62);
 }
 
 /* ---------- 4. Ombor ---------- */
