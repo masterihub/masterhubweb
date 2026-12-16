@@ -297,8 +297,8 @@ async function viewOrder(id) {
     if (!o) { $("#main").innerHTML = `<div class="empty">Buyurtma topilmadi</div>`; return; }
     const items = await q(sb.from("order_items").select("*").eq("order_id", id).order("created_at"));
     const ids = items.map((i) => i.unit_id).filter(Boolean);
-    const units = ids.length ? await q(sb.from("units").select("id,serial,status").in("id", ids)) : [];
-    items.forEach((i) => { const u = units.find((x) => x.id === i.unit_id); i.serial = u?.serial || ""; i.ustatus = u?.status || ""; });
+    const units = ids.length ? await q(sb.from("units").select("id,serial,status,auto").in("id", ids)) : [];
+    items.forEach((i) => { const u = units.find((x) => x.id === i.unit_id); i.serial = u?.serial || ""; i.ustatus = u?.status || ""; i.auto = !!u?.auto; });
     const events = await q(sb.from("order_events").select("*").eq("order_id", id).order("at"));
     cur = { order: o, items, events, manualTotal: o.total !== items.reduce((s, i) => s + i.price, 0) };
   }
@@ -326,7 +326,8 @@ function itemsHtml() {
     <div><label>Sotish narxi</label><input data-f="price" inputmode="numeric" value="${it.price || ""}"></div>
     <div><label>Tan narx</label><input data-f="cost" inputmode="numeric" value="${it.cost || ""}"></div>
     <button type="button" class="btn sm danger" data-del="${i}">✕</button>
-    ${serials ? `<div class="serial">Raqam: ${serials}</div>` : ""}</div>`;
+    ${serials ? `<div class="serial">Raqam: ${serials}</div>` : ""}
+    ${grp.some((x) => x.auto) ? `<div class="serial" style="color:#d97706;font-weight:600">⏳ Omborda yo'q — ${grp.filter((x) => x.auto).length} ta mahsulotni olib kelish kerak. Kelgach "Ombor"da dona qo'shsangiz, o'zi biriktiriladi</div>` : ""}</div>`;
     i += g;
   }
   return html;
@@ -719,13 +720,34 @@ async function viewStock() {
   const autoN = (pid) => autoRows.filter((r) => r.product_id === pid).length;
   const reserved = (pid) => Math.max(0, by(pid, ["buyurtmada"]) - autoN(pid));
   const inStock = (pid) => by(pid, STOCK_OK) + reserved(pid);
+  // Buyurtmalar uchun kerak = hali jo'natilmagan barcha buyurtmalardagi donalar. Yetmagani = kerak - bor.
+  // Yangi (hali tasdiqlanmagan) AI lidlar ham mahsulotga talab bo'ladi, lekin ombordan hech narsa kamaytirmaydi.
+  let leadRows = [];
+  try { leadRows = await q(sb.from("ai_leads").select("product_text,qty").eq("status", "yangi")); } catch (e) { leadRows = []; }
+  const leadOf = (txt) => {
+    const t = String(txt || "").toLowerCase().trim(); if (!t) return null;
+    return PRODUCTS.find((p) => t === p.code.toLowerCase() || t === p.name.toLowerCase())
+      || PRODUCTS.find((p) => t.length >= 3 && (t.includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(t))) || null;
+  };
+  const leadN = (pid) => leadRows.filter((l) => leadOf(l.product_text)?.id === pid).reduce((a, l) => a + (Number(l.qty) || 1), 0);
+  const need = (pid) => by(pid, ["buyurtmada"]) + leadN(pid);
+  const miss = (pid) => Math.max(0, need(pid) - inStock(pid));
+  const sorted = [...PRODUCTS].sort((a, b) => miss(b.id) - miss(a.id));
+  const lack = sorted.filter((p) => miss(p.id) > 0);
+  const lackText = lack.map((p) => `${p.name} — ${miss(p.id)} ta`).join("\n");
   $("#main").innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn primary" id="np">+ Yangi mahsulot</button></div>
-  ${PRODUCTS.length ? PRODUCTS.map((p) => `<div class="card" data-p="${p.id}">
+  ${lack.length ? `<div class="card" style="border:2px solid #d97706"><b>🛒 Olib kelish ro'yxati</b>
+    <div class="small muted" style="margin:2px 0 8px">Buyurtmalar uchun omborda yetmayotgan mahsulotlar:</div>
+    ${lack.map((p) => `<div class="row"><span class="grow">${esc(p.name)}</span><b style="color:#d97706">yana ${miss(p.id)} ta</b></div>`).join("")}
+    <div class="row" style="margin-top:8px"><button class="btn sm" id="copylack">Ro'yxatni nusxalash</button></div></div>` : ""}
+  ${PRODUCTS.length ? sorted.map((p) => `<div class="card" data-p="${p.id}">
     <div class="row"><b class="grow">${esc(p.name)} <span class="muted small">(${esc(p.code)})</span></b><span class="chip st-omborda">Omborda: ${inStock(p.id)}</span></div>
+    ${need(p.id) ? `<div class="row small" style="margin-top:6px"><span>Buyurtma va lidlar uchun kerak: <b>${need(p.id)}</b>${leadN(p.id) ? ` <span class="muted">(shundan yangi lidlarda: ${leadN(p.id)})</span>` : ""}</span><span class="grow"></span>${miss(p.id) ? `<b style="color:#d97706">⚠ Yetmaydi: yana ${miss(p.id)} ta kerak</b>` : `<b class="pos">✓ Hammasi yetadi</b>`}</div>` : ""}
     <div class="small muted">Sotish: ${money(p.sell_price)} · Tan narx: ${money(p.cost_price)} · Jo'natilmagan buyurtmada: ${reserved(p.id)} · Yo'lda: ${by(p.id, ["yolda"])} · Sotilgan: ${by(p.id, ["sotildi"])} · Qaytmoqda: ${by(p.id, ["qaytmoqda"])}</div>
     <div class="row" style="margin-top:8px"><button class="btn sm" data-add="${p.id}">+ Dona qo'shish</button><button class="btn sm" data-edit="${p.id}">Tahrirlash</button><button class="btn sm" data-list="${p.id}">Donalar</button><button class="btn sm" data-lbl="${p.id}">Ombordagilar cheki</button></div>
     <div class="ul" id="ul-${p.id}"></div></div>`).join("") : `<div class="empty">Hali mahsulot yo'q. "+ Yangi mahsulot" ni bosing</div>`}`;
   $("#np").onclick = () => productForm();
+  const cl = $("#copylack"); if (cl) cl.onclick = async () => { try { await navigator.clipboard.writeText(lackText); toast("Ro'yxat nusxalandi"); } catch { toast("Nusxalab bo'lmadi", true); } };
   $$("[data-edit]").forEach((b) => (b.onclick = () => productForm(PRODUCTS.find((p) => p.id === b.dataset.edit))));
   $$("[data-add]").forEach((b) => (b.onclick = () => addUnits(PRODUCTS.find((p) => p.id === b.dataset.add))));
   $$("[data-list]").forEach((b) => (b.onclick = () => listUnits(b.dataset.list)));
@@ -745,6 +767,22 @@ function productForm(p) {
       toast("Saqlandi"); viewStock();
     });
 }
+// Yangi dona kelganda, omborda yo'qligi uchun kutib turgan buyurtmalarga (auto dona) haqiqiy donani biriktiradi.
+async function fillWaiting(pid) {
+  const waiting = await q(sb.from("units").select("id,order_id").eq("product_id", pid).eq("auto", true).eq("status", "buyurtmada").order("created_at"));
+  if (!waiting.length) return 0;
+  const free = await q(sb.from("units").select("id,serial").eq("product_id", pid).eq("auto", false).in("status", STOCK_OK).is("order_id", null).order("created_at").limit(waiting.length));
+  let n = 0;
+  for (let i = 0; i < free.length; i++) {
+    const a = waiting[i], r = free[i];
+    await q(sb.from("units").update({ status: "buyurtmada", order_id: a.order_id }).eq("id", r.id));
+    await q(sb.from("order_items").update({ unit_id: r.id }).eq("unit_id", a.id));
+    await q(sb.from("units").delete().eq("id", a.id));
+    if (a.order_id) await ev(a.order_id, "Ombor", `Dona keldi va biriktirildi: ${r.serial}`);
+    n++;
+  }
+  return n;
+}
 function addUnits(p) {
   modal(`${p.name}: dona qo'shish`,
     `<div class="stack"><div><label>Nechta dona keldi</label><input name="n" inputmode="numeric" required value="1"></div>
@@ -753,7 +791,8 @@ function addUnits(p) {
       const n = Math.min(num(f.get("n")), 500); if (n < 1) throw new Error("Sonni yozing");
       const rows = Array.from({ length: n }, () => ({ product_id: p.id, cost_price: num(f.get("cost")), status: "omborda", serial: "" }));
       const made = await q(sb.from("units").insert(rows).select());
-      toast(`${n} ta dona qo'shildi: ${made[0].serial} …`);
+      const filled = await fillWaiting(p.id);
+      toast(`${n} ta dona qo'shildi: ${made[0].serial} …${filled ? ` · ${filled} tasi kutayotgan buyurtmalarga biriktirildi` : ""}`);
       viewStock();
     });
 }
