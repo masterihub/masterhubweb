@@ -211,7 +211,7 @@ async function viewOrders() {
       ${list.length ? list.map((o) => `<a class="item" href="#/order/${o.id}">
         <div class="t"><b>${esc(o.customer_name || "Ismsiz")} · ${esc(fmtPhone(o.phone))}</b><span class="chip st-${o.status}">${ST[o.status]}</span></div>
         <div class="small muted">${esc([o.number, [o.region, o.district].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</div>
-        <div class="row small" style="margin-top:4px"><span>${esc((o.order_items || []).map((i) => i.name).join(", ") || "Mahsulotsiz")}</span><b class="right">${money(o.total)}</b></div>
+        <div class="row small" style="margin-top:4px"><span>${esc(groupNames(o.order_items || []).join(", ") || "Mahsulotsiz")}</span><b class="right">${money(o.total)}</b></div>
         <div class="row small muted">${fmtDT(o.created_at)} ${returnBadge(o)}</div></a>`).join("") : `<div class="empty">Bu bo'limda buyurtma yo'q</div>`}`;
     $("#newo").onclick = () => (location.hash = "#/order/new");
     $$(".tab").forEach((b) => (b.onclick = () => { ordersTab = b.dataset.t; draw(); }));
@@ -241,20 +241,31 @@ async function viewOrder(id) {
   drawOrder();
 }
 
-const isNewGrp = (it) => !it.id && it.product_id;
-const grpStart = (i) => { const a = cur.items[i], b = cur.items[i - 1]; return !(b && isNewGrp(a) && isNewGrp(b) && a.product_id === b.product_id); };
-const grpSize = (i) => { let n = 1; while (cur.items[i + n] && isNewGrp(cur.items[i + n]) && cur.items[i + n].product_id === cur.items[i].product_id) n++; return n; };
+const sameGrp = (a, b) => a && b && a.product_id && a.product_id === b.product_id && a.price === b.price && a.cost === b.cost;
+const grpSize = (i) => { let n = 1; while (sameGrp(cur.items[i], cur.items[i + n])) n++; return n; };
+function groupNames(list) {
+  const m = new Map();
+  list.forEach((i) => { const k = i.name; m.set(k, (m.get(k) || 0) + 1); });
+  return [...m].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n));
+}
 function itemsHtml() {
   if (!cur.items.length) return `<div class="muted small">Mahsulot qo'shilmagan</div>`;
-  return cur.items.map((it, i) => `<div class="ln" data-i="${i}">
+  let html = "";
+  for (let i = 0; i < cur.items.length;) {
+    const it = cur.items[i], g = grpSize(i), grp = cur.items.slice(i, i + g);
+    const serials = grp.filter((x) => x.serial).map((x) => `<a href="#/unit/${x.unit_id}">${esc(x.serial)}</a>`).join(", ");
+    html += `<div class="ln" data-i="${i}">
     <div class="nm"><label>Mahsulot</label><select data-f="product_id">
       <option value="">— qo'lda yozish —</option>${PRODUCTS.map((p) => `<option value="${p.id}" ${p.id === it.product_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
       ${it.product_id ? "" : `<input data-f="name" placeholder="Mahsulot nomi" value="${esc(it.name)}" style="margin-top:6px">`}</div>
-    ${isNewGrp(it) && grpStart(i) ? `<div><label>Soni (dona)</label><input data-f="qty" inputmode="numeric" value="${grpSize(i)}"></div>` : `<div></div>`}
+    ${it.product_id ? `<div><label>Soni</label><input data-f="qty" inputmode="numeric" value="${g}"></div>` : `<div></div>`}
     <div><label>Sotish narxi</label><input data-f="price" inputmode="numeric" value="${it.price || ""}"></div>
     <div><label>Tan narx</label><input data-f="cost" inputmode="numeric" value="${it.cost || ""}"></div>
     <button type="button" class="btn sm danger" data-del="${i}">✕</button>
-    ${it.serial ? `<div class="serial">Raqam: <a href="#/unit/${it.unit_id}">${esc(it.serial)}</a></div>` : ""}</div>`).join("");
+    ${serials ? `<div class="serial">Raqam: ${serials}</div>` : ""}</div>`;
+    i += g;
+  }
+  return html;
 }
 
 function actionButtons(s) {
@@ -338,26 +349,26 @@ function bindOrder() {
     const row = e.target.closest(".ln"); if (!row) return;
     if (e.target.dataset.f === "qty") { setTimeout(() => { $("#lines").innerHTML = itemsHtml(); syncTotal(); }, 0); return; }
     if (e.target.dataset.f !== "product_id") return;
-    const it = cur.items[+row.dataset.i], p = PRODUCTS.find((x) => x.id === e.target.value);
-    it.product_id = e.target.value;
-    if (p) { it.name = p.name; it.price = p.sell_price; it.cost = p.cost_price; }
+    const i0 = +row.dataset.i, p = PRODUCTS.find((x) => x.id === e.target.value), g0 = grpSize(i0);
+    for (let k = i0; k < i0 + g0; k++) { const it = cur.items[k]; it.product_id = e.target.value; if (p) { it.name = p.name; it.price = p.sell_price; it.cost = p.cost_price; } }
     $("#lines").innerHTML = itemsHtml(); syncTotal();
   });
   $("#lines").addEventListener("input", (e) => {
     const row = e.target.closest(".ln"); if (!row || !e.target.dataset.f || e.target.dataset.f === "product_id") return;
-    const it = cur.items[+row.dataset.i], f = e.target.dataset.f;
+    const i0 = +row.dataset.i, it = cur.items[i0], f = e.target.dataset.f;
     if (f === "qty") {
-      const i = +row.dataset.i, n = Math.max(1, Math.min(50, num(e.target.value) || 1)), g = grpSize(i);
-      if (n > g) cur.items.splice(i + g, 0, ...Array.from({ length: n - g }, () => ({ product_id: it.product_id, name: it.name, price: it.price, cost: it.cost })));
-      else if (n < g) cur.items.splice(i + n, g - n);
+      const n = Math.max(1, Math.min(50, num(e.target.value) || 1)), g = grpSize(i0);
+      if (n > g) cur.items.splice(i0 + g, 0, ...Array.from({ length: n - g }, () => ({ product_id: it.product_id, name: it.name, price: it.price, cost: it.cost })));
+      else if (n < g) cur.items.splice(i0 + n, g - n);
       return syncTotal();
     }
-    it[f] = f === "name" ? e.target.value : num(e.target.value);
+    const g0 = grpSize(i0), val = f === "name" ? e.target.value : num(e.target.value);
+    for (let k = i0; k < i0 + g0; k++) cur.items[k][f] = val;
     if (f === "price") syncTotal(); else recalc();
   });
   $("#lines").addEventListener("click", (e) => {
     const d = e.target.closest("[data-del]"); if (!d) return;
-    cur.items.splice(+d.dataset.del, 1); $("#lines").innerHTML = itemsHtml(); syncTotal();
+    cur.items.splice(+d.dataset.del, grpSize(+d.dataset.del)); $("#lines").innerHTML = itemsHtml(); syncTotal();
   });
   $("#track").onclick = async () => {
     const t = form.tracking_number.value.trim();
@@ -494,7 +505,7 @@ function printLabels(htmlList, heightMm) {
 function printOrderLabel() {
   const o = cur.order, s = SETTINGS;
   const addr = [o.region, o.district, o.address].filter(Boolean).join(", ");
-  const items = cur.items.map((i) => `${esc(i.name)}${i.price ? " — " + money(i.price) : ""}${i.serial ? `<small>${esc(i.serial)}</small>` : ""}`).join("<br>");
+  const items = groupNames(cur.items).map(esc).join("<br>");
   printLabels([`<div class="frame">${labelHeader(o)}
     <div class="box"><div class="addr">📍 ${esc(addr)}</div></div>
     <div class="head"><span>Mahsulotlar</span><span>Jami: ${money(o.total)}</span></div>
