@@ -571,6 +571,7 @@ async function doAction(act) {
   if (act === "delete") {
     if (!confirm("Qoralamani o'chirasizmi?")) return;
     for (const it of cur.items) await releaseUnit(it);
+    try { await q(sb.from("ai_leads").update({ status: "yangi", order_id: null, decided_at: null, decided_by: null }).eq("order_id", cur.order.id)); } catch (e) { /* lid jadvali yo'q bo'lishi mumkin */ }
     await q(sb.from("orders").delete().eq("id", cur.order.id));
     toast("O'chirildi"); location.hash = "#/orders"; return;
   }
@@ -578,7 +579,14 @@ async function doAction(act) {
   if (act === "confirm") await setStatus("tasdiqlangan", { confirmed_at: now });
   else if (act === "ship") await setStatus("jonatildi", { shipped_at: now });
   else if (act === "deliver") await setStatus("yetkazildi", { delivered_at: now });
-  else if (act === "cancel") { if (!confirm("Buyurtmani bekor qilasizmi? (jo'natilmagan)")) return; await setStatus("bekor", { cancelled_at: now }); }
+  else if (act === "cancel") {
+    const lead = await leadOfOrder(cur.order.id);
+    let reason = "";
+    if (lead) { reason = await askReason("AI buyurtmani bekor qilish", "Bekor qilish sababi"); if (!reason) return; }
+    else if (!confirm("Buyurtmani bekor qilasizmi? (jo'natilmagan)")) return;
+    await setStatus("bekor", { cancelled_at: now }, reason ? "Sabab: " + reason : "");
+    if (lead) await q(sb.from("ai_leads").update({ status: "bekor", cancel_reason: reason, decided_at: now, decided_by: USER.id }).eq("id", lead.id));
+  }
   else if (act === "return") { if (!confirm("Mijoz atmen qildimi? Vozvrat boshlanadi")) return; await setStatus("qaytmoqda", { cancelled_at: now, return_fee: SETTINGS.return_fee || 0, return_fee_charged: false }); }
   else if (act === "customer") await setStatus("jonatildi", { cancelled_at: null, return_fee: 0, return_fee_charged: false }, "Mijoz qaytayotgan mahsulotni olishini aytdi");
   else if (act === "received") await setStatus("qaytdi", { returned_at: now }, "Mahsulot sizga qaytib keldi, omborga qo'shildi");
@@ -662,6 +670,33 @@ function printItemLabels() {
   printLabels(list.map((i) => unitTicket(s, "DONA", i.name, i.serial, `<div class="fit"><b>${esc(o.number)}</b></div><div class="fit">${esc(o.customer_name)}</div>`)), 62);
 }
 
+/* ---------- AI lid va buyurtma o'rtasidagi bog'lanish ---------- */
+async function leadOfOrder(orderId) {
+  try { const r = await q(sb.from("ai_leads").select("id").eq("order_id", orderId).limit(1)); return r[0] || null; } catch (e) { return null; }
+}
+// Lid bekor qilinsa, unga bog'langan buyurtma ham (jo'natilmagan bo'lsa) bekor bo'ladi va donalar omborga qaytadi
+async function cancelOrderForLead(orderId, reason) {
+  const [o] = await q(sb.from("orders").select("id,status").eq("id", orderId));
+  if (!o || o.status === "bekor" || o.status === "qaytdi") return;
+  if (!["qoralama", "tasdiqlangan"].includes(o.status)) throw new Error("Buyurtma allaqachon jo'natilgan (" + ST[o.status] + "). Uni buyurtma sahifasidan boshqaring");
+  await q(sb.from("orders").update({ status: "bekor", cancelled_at: new Date().toISOString(), updated_by: USER.id }).eq("id", orderId));
+  const us = await q(sb.from("units").select("id,auto").eq("order_id", orderId));
+  for (const u of us) { if (u.auto) await q(sb.from("units").delete().eq("id", u.id)); else await q(sb.from("units").update({ status: "omborda", order_id: null }).eq("id", u.id)); }
+  await ev(orderId, "Holat", `${ST[o.status]} → Bekor. AI lid bekor qilindi: ${reason}`);
+}
+function askReason(title, label) {
+  return new Promise((resolve) => {
+    let done = false;
+    modal(title, `<div><label>${esc(label)} (majburiy)</label><textarea name="reason" required></textarea></div>`, async (f) => {
+      const r = String(f.get("reason") || "").trim(); if (!r) throw new Error("Sababini yozing");
+      done = true; resolve(r);
+    }, "Bekor qilish");
+    const m = [...document.querySelectorAll(".modal")].pop();
+    const obs = new MutationObserver(() => { if (!m.isConnected) { obs.disconnect(); if (!done) resolve(null); } });
+    obs.observe(document.body, { childList: true });
+  });
+}
+
 /* ---------- AI buyurtmalar (lidlar) ---------- */
 let aiTab = "yangi";
 const AI_ST = { yangi: "Yangi", tasdiqlandi: "Tasdiqlangan", bekor: "Bekor qilingan" };
@@ -718,6 +753,8 @@ async function viewAI() {
         ${l.status === "bekor" ? `<div class="small neg">Bekor sababi: ${esc(l.cancel_reason)}</div>` : ""}
         <div class="row end" style="justify-content:flex-start;margin-top:8px">
           ${l.status === "yangi" ? `<button class="btn primary sm" data-ok="${l.id}">Tasdiqlash (buyurtma yaratish)</button><button class="btn sm" data-ledit="${l.id}">✏️ Tahrirlash</button><button class="btn danger sm" data-no="${l.id}">Bekor qilish</button>` : ""}
+          ${l.status === "tasdiqlandi" ? `<button class="btn danger sm" data-no="${l.id}">Bekor qilish</button>` : ""}
+          ${l.status === "bekor" ? `<button class="btn sm" data-restore="${l.id}">↩ Qayta tiklash (yangi)</button>` : ""}
           ${l.order_id ? `<a class="btn sm" href="#/order/${l.order_id}">Buyurtmani ochish</a>` : ""}</div></div>`).join("") : `<div class="empty">Bu bo'limda lid yo'q</div>`}`;
     $$(".tab").forEach((b) => (b.onclick = () => { aiTab = b.dataset.t; draw(); }));
     $("#addlead").onclick = () => leadForm(viewAI);
@@ -731,13 +768,21 @@ async function viewAI() {
     $$("[data-no]").forEach((b) => (b.onclick = () => {
       const l = leads.find((x) => x.id === b.dataset.no);
       modal("Lidni bekor qilish", `<div class="small muted" style="margin-bottom:8px">${esc(l.customer_name || "Ismsiz")} · ${esc(fmtPhone(l.phone))}</div>
+        ${l.order_id ? `<div class="small" style="color:#d97706;margin-bottom:8px">Bu lidga buyurtma yaratilgan. Jo'natilmagan bo'lsa, buyurtma ham bekor bo'ladi va mahsulot omborga qaytadi.</div>` : ""}
         <div><label>Bekor qilish sababi (majburiy)</label><textarea name="reason" required placeholder="Masalan: mijoz fikridan qaytdi, telefon ko'tarmadi, manzil noto'g'ri…"></textarea></div>`,
       async (f) => {
         const reason = String(f.get("reason") || "").trim();
         if (!reason) throw new Error("Bekor qilish sababini yozing");
+        if (l.order_id) await cancelOrderForLead(l.order_id, reason);
         await q(sb.from("ai_leads").update({ status: "bekor", cancel_reason: reason, decided_at: new Date().toISOString(), decided_by: USER.id }).eq("id", l.id));
         toast("Bekor qilindi"); viewAI();
       }, "Bekor qilish");
+    }));
+    $$("[data-restore]").forEach((b) => (b.onclick = async () => {
+      try {
+        await q(sb.from("ai_leads").update({ status: "yangi", cancel_reason: "", order_id: null, decided_at: null, decided_by: null }).eq("id", b.dataset.restore));
+        toast("Lid qayta tiklandi: Yangi bo'limida"); aiTab = "yangi"; viewAI();
+      } catch (e) { fail(e); }
     }));
   };
   draw();
